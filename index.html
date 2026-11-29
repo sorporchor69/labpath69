@@ -2737,6 +2737,69 @@ async function drawHistory(body, c) {
  *     คงเหลือในตู้ = ยอดตั้งต้น − เบิกออก + คืนกลับ  ·  ใช้ไป = เบิก − คืน (เซิร์ฟเวอร์คำนวณ)
  *     เบิกแล้วยังไม่บันทึกยอดคืน → ขึ้นสีแดง
  * ===================================================================== */
+/** Admin / Lab-path กำหนดจำนวน test kit ที่แต่ละกลุ่มได้ (1 แถว TestKitLog ต่อ วัน × หน่วย × กลุ่ม × kit) · นิสิตบันทึกเฉพาะยอดคืน */
+const ALLOC_BY = 'Admin (กำหนดจำนวน)';
+async function allocKits(after) {
+  if (!isStaff()) return toast('กำหนดจำนวนได้เฉพาะ Admin / Lab-path', 'warn');
+  const groups = groupList(), kits = S.kits;
+  if (!kits.length) return toast('ยังไม่มีรายการ test kit ในตั้งค่า', 'warn');
+  const find = (d, u, g, it) => rows('TestKitLog').find(r => Number(r.campDay) === d && r.unit === u && String(r.group || '') === String(g) && r.item === it);
+  const v = await modal(`<h2>🎯 กำหนดจำนวน test kit ต่อกลุ่ม</h2>
+    <p class="small muted" style="margin-top:0">นิสิตไม่ต้องกดเบิกเอง — แต่ละกลุ่มจะเห็นยอดที่ได้รับ แล้วมาบันทึกเฉพาะ "คืนกี่อัน" · เว้นว่างหรือ 0 = กลุ่มนั้นไม่ได้รับ</p>
+    <div class="grid">
+      ${fieldHTML({ k:'campDay', label:'วันค่าย', type:'day', req:true, w:'full' }, todayDay() || 1)}
+      ${fieldHTML({ k:'unit', label:'หน่วย', type:'unit', req:true, w:'l' }, prefUnit())}
+      <div class="fld"><label for="f_applyTo">บันทึกให้</label><select id="f_applyTo" name="applyTo"><option value="day">เฉพาะวันที่เลือก</option><option value="all">ทุกวัน (ใช้จำนวนเดียวกัน)</option></select></div>
+    </div>
+    <div class="tblwrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>กลุ่ม</th>${kits.map(k => `<th class="n">${esc(k.name)}</th>`).join('')}</tr></thead><tbody>
+      ${groups.map(g => `<tr><td>กลุ่ม ${esc(g)}</td>${kits.map((k, i) => `<td class="n"><input name="a_${esc(g)}_${i}" inputmode="numeric" autocomplete="off" style="width:70px;text-align:right" class="mono"><div class="small muted" data-ret="${esc(g)}_${i}"></div></td>`).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="acts"><button class="btn" data-v="null">ยกเลิก</button><button class="btn pri" data-v="ok" data-collect="1">💾 บันทึกจำนวน</button></div>`,
+    { onMount(box) {
+      const fill = () => {
+        const d = Number(($('[data-chips=campDay] input:checked', box) || {}).value) || todayDay() || 1, u = $('[name=unit]', box).value;
+        groups.forEach(g => kits.forEach((k, i) => {
+          const r = find(d, u, g, k.name), el = $(`[name="a_${g}_${i}"]`, box), info = $(`[data-ret="${g}_${i}"]`, box);
+          el.value = r ? r.takenOut : '';
+          info.textContent = r && filled(r.returned) ? `คืนแล้ว ${r.returned}` : '';
+        }));
+      };
+      box.addEventListener('change', e => { if (e.target.closest('[data-chips=campDay]') || e.target.name === 'unit') setTimeout(fill, 0); });
+      fill();
+    } });
+  if (!v || typeof v !== 'object') return;
+  const day = Number(lastModalDay()) || todayDay() || 1, unit = v.unit;
+  if (!unit) return toast('กรุณาเลือกหน่วย', 'warn');
+  const days = v.applyTo === 'all' ? campDays() : [day];
+  const want = {};
+  for (const g of groups) for (const [i] of kits.entries()) {
+    const raw = String(v[`a_${g}_${i}`] ?? '').trim(), n = raw === '' ? 0 : Number(raw);
+    if (!Number.isInteger(n) || n < 0) return toast(`กลุ่ม ${g} · ${kits[i].name}: จำนวนต้องเป็นจำนวนเต็ม 0 ขึ้นไป`, 'warn');
+    want[g + '|' + i] = n;
+  }
+  setPrefUnit(unit);
+  const me = S.session.user, now = new Date().toISOString(), skip = [];
+  let made = 0, changed = 0, gone = 0;
+  for (const d of days) for (const g of groups) for (const [i, k] of kits.entries()) {
+    const n = want[g + '|' + i], r = find(d, unit, g, k.name);
+    if (r && filled(r.returned) && Number(r.returned) > n) { if (Number(r.takenOut) !== n) skip.push(`Day ${d} กลุ่ม ${g} ${k.name} (คืนแล้ว ${r.returned})`); continue; }
+    if (!r && n > 0) {
+      const id = uuid(), rec = { unit, group: g, campDay: d, date: S.campDates[d] || '', item: k.name, takenOut: n, returned: '', takenBy: ALLOC_BY, note: '' };
+      upsertLocal('TestKitLog', Object.assign({ id, version: 1, createdBy: me, createdAt: now, updatedAt: now, updatedBy: me, deleted: false, _pending: true }, rec));
+      enqueue({ action: 'create', sheet: 'TestKitLog', id, record: Object.assign({ id }, rec), silent: true }); made++;
+    } else if (r && n > 0 && Number(r.takenOut) !== n) {
+      enqueue({ action: 'update', sheet: 'TestKitLog', id: r.id, version: r.version, changes: { takenOut: n }, silent: true });
+      Object.assign(r, { takenOut: n, _pending: true, updatedAt: now, updatedBy: me }); changed++;
+    } else if (r && n === 0 && !filled(r.returned)) {
+      enqueue({ action: 'remove', sheet: 'TestKitLog', id: r.id, version: r.version, silent: true });
+      Object.assign(r, { deleted: true, _pending: true }); gone++;
+    }
+  }
+  saveCache(); after();
+  toast(`บันทึกจำนวนแล้ว — เพิ่ม ${made} · แก้ ${changed} · ลบ ${gone}` + (skip.length ? ` · ข้าม ${skip.length} รายการที่คืนแล้วมากกว่าจำนวนใหม่` : ''), skip.length ? 'warn' : 'ok', 6000);
+  if (skip.length) console.warn('allocKits skipped', skip);
+  flushQueue().then(after);
+}
 function VIEWS_kits(el, kind) {
   kind = 'kit'; // หน้าเบิก/คืนอุปกรณ์ถูกเอาออก เหลือเฉพาะ Test kit (ข้อมูลเดิมในชีต SupplyLog ยังอยู่)
   const sheet = kind === 'kit' ? 'TestKitLog' : 'SupplyLog';
@@ -2745,7 +2808,8 @@ function VIEWS_kits(el, kind) {
   const draw = () => {
     const logs = rows(sheet);
     const n = v => Number(v) || 0;
-    const open = logs.filter(r => !filled(r.returned)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const open0 = logs.filter(r => !filled(r.returned)).sort((a, b) => String(a.campDay).localeCompare(String(b.campDay)) || String(a.group).localeCompare(String(b.group), undefined, { numeric: true }));
+    const open = isStaff() ? open0 : open0.filter(r => String(r.group || '') === String(S.session.group || '')); // นิสิตเห็นเฉพาะของกลุ่มตัวเอง
     const today = todayDay();
     const stock = items().map(it => {
       const L = logs.filter(r => r.item === it.name);
@@ -2761,13 +2825,14 @@ function VIEWS_kits(el, kind) {
     });
     el.innerHTML = `
       <div class="row" style="justify-content:space-between;margin-bottom:8px"><h1 style="margin:0">เบิก / คืน ${kind === 'kit' ? 'Test kit' : 'อุปกรณ์เก็บตัวอย่าง'}</h1>
-        <button class="btn pri" id="takeBtn">＋ เบิก ${esc(nm)}</button></div>
-      ${open.length ? `<div class="card" style="border-color:#f0a8b3"><h2 style="border-left-color:var(--err);color:var(--err)">⚠ เบิกแล้วยังไม่บันทึกยอดคืน (${open.length})</h2>
-        <div class="tblwrap"><table class="tbl"><thead><tr><th>วัน</th><th>หน่วย</th><th>รายการ</th><th class="n">เบิก</th><th>ผู้เบิก</th><th></th></tr></thead><tbody>
+        ${isStaff() ? `<span class="row" style="gap:6px"><button class="btn pri" id="allocBtn">🎯 กำหนดจำนวนต่อกลุ่ม</button><button class="btn" id="takeBtn">＋ เบิกเพิ่มรายครั้ง</button></span>` : ''}</div>
+      ${isStaff() ? '' : `<div class="alert info small">จำนวน test kit ที่แต่ละกลุ่มได้รับ กำหนดโดย Admin / Lab-path · กลุ่ม ${esc(S.session.group || '-')} บันทึกเฉพาะ <b>ยอดคืน</b> ของวันนั้น</div>`}
+      ${open.length ? `<div class="card" style="border-color:#f0a8b3"><h2 style="border-left-color:var(--err);color:var(--err)">${isStaff() ? '⚠ ได้รับแล้วยังไม่บันทึกยอดคืน' : '🧪 Test kit ของกลุ่ม ' + esc(S.session.group || '') + ' — รอบันทึกยอดคืน'} (${open.length})</h2>
+        <div class="tblwrap"><table class="tbl"><thead><tr><th>วัน</th><th>หน่วย</th><th>รายการ</th><th class="n">ได้รับ</th><th>กลุ่ม / ผู้บันทึก</th><th></th></tr></thead><tbody>
         ${open.map(r => `<tr class="${today && Number(r.campDay) < today ? 'late' : ''}"><td>Day ${esc(r.campDay)}${Number(r.campDay) < (today || 0) ? ' <span class="badge st-revise">ค้างข้ามวัน</span>' : ''}</td><td>${esc(r.unit)}</td><td><b>${esc(r.item)}</b></td>
           <td class="n mono">${esc(r.takenOut)}</td><td class="small">${esc(r.takenBy || r.createdBy || '')} ${grpTag(r)}<div class="muted">${fmtTime(r.createdAt)}</div></td>
           <td class="n"><button class="btn pri" data-ret="${esc(r.id)}">บันทึกยอดคืน</button></td></tr>`).join('')}
-        </tbody></table></div></div>` : `<div class="alert ok small">✓ ทุกรายการที่เบิกบันทึกยอดคืนแล้ว</div>`}
+        </tbody></table></div></div>` : `<div class="alert ok small">${isStaff() ? '✓ ทุกรายการบันทึกยอดคืนแล้ว' : '✓ กลุ่ม ' + esc(S.session.group || '') + ' ไม่มี test kit ที่รอบันทึกยอดคืน'}</div>`}
       <div class="card"><h2>คงเหลือในตู้ (เรียลไทม์)</h2>
         <div class="tblwrap"><table class="tbl"><thead><tr><th>รายการ</th><th class="n">ตั้งต้น</th><th class="n">เบิกออก</th><th class="n">คืนกลับ</th><th class="n">ใช้ไป</th><th class="n">ค้างคืน</th><th class="n">คงเหลือในตู้</th></tr></thead><tbody>
         ${stock.map(s => { const low = s.left !== null && s.stock && s.left <= Math.max(1, s.stock * 0.2);
@@ -2781,9 +2846,10 @@ function VIEWS_kits(el, kind) {
         ${[...logs].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(r => `<tr><td>Day ${esc(r.campDay)}</td><td>${esc(r.unit)}</td><td>${esc(r.item)}</td>
           <td class="n mono">${esc(r.takenOut)}</td><td class="n mono">${filled(r.returned) ? esc(r.returned) : '<span class="badge st-revise">ยังไม่คืน</span>'}</td><td class="n mono">${esc(r.used ?? '')}</td>
           <td class="small">${esc(r.takenBy || '')} ${grpTag(r)}</td><td class="small">${esc(r.countedBy || '')}</td>
-          <td class="n" style="white-space:nowrap">${canEditLog(r) ? `<button class="btn" data-edit="${esc(r.id)}">✏️ แก้ไข</button>` : ''}${r._pending ? ' <span class="badge pend">⏳</span>' : ''}</td></tr>`).join('')}
+          <td class="n" style="white-space:nowrap">${isStaff() ? `<button class="btn" data-edit="${esc(r.id)}">✏️ แก้ไข</button>` : canEditLog(r) ? `<button class="btn" data-ret="${esc(r.id)}">${filled(r.returned) ? '✏️ แก้ยอดคืน' : 'บันทึกยอดคืน'}</button>` : ''}${r._pending ? ' <span class="badge pend">⏳</span>' : ''}</td></tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">ยังไม่มีการเบิก</div>'}</div>`;
-    $('#takeBtn', el).onclick = () => takeItem(sheet, kind, items(), draw);
+    const tb = $('#takeBtn', el); if (tb) tb.onclick = () => takeItem(sheet, kind, items(), draw);
+    const ab = $('#allocBtn', el); if (ab) ab.onclick = () => allocKits(draw);
     $$('[data-ret]', el).forEach(b => b.onclick = () => returnItem(sheet, b.dataset.ret, draw));
     $$('[data-edit]', el).forEach(b => b.onclick = () => editLog(sheet, kind, items(), b.dataset.edit, draw));
   };
