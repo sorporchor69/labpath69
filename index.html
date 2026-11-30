@@ -1915,6 +1915,22 @@ function vetscanLive(form, target) {
   note.innerHTML = (auto ? '<div class="muted">ช่อง % ของ differential คำนวณให้อัตโนมัติจากค่า ×10³/µL — ไม่ต้องกรอก · ↑ ↓ สีเหลืองคือนอกช่วงอ้างอิงโดยประมาณ — ดูเครื่องหมาย + / − บนใบผลประกอบ</div>' : '')
     + w.map(x => `<div class="alert warn small" style="margin-top:6px">⚠️ ${esc(x)}</div>`).join('');
 }
+/** Blood chemistry จำกัดทั้งค่าย (ค่าเริ่มต้น 12 ครั้ง · Settings › chemLimit) */
+const CHEM_KEYS = ['chem_alp', 'chem_alt', 'chem_ast', 'chem_ggt', 'chem_bun', 'chem_crea', 'chem_glu', 'chem_tp', 'chem_alb', 'chem_glob', 'chem_ck', 'chem_ca', 'chem_phos', 'chem_mg'];
+const hasChem = r => !!r && CHEM_KEYS.some(k => filled(r[k]));
+const chemLimit = () => Number(S.cfg.chemLimit) > 0 ? Number(S.cfg.chemLimit) : 12;
+const chemUsed = () => [...rows('SA_Results'), ...rows('LA_Results')].filter(hasChem).length;
+const chemQuotaText = () => { const lim = chemLimit(), used = chemUsed(), left = Math.max(lim - used, 0);
+  return `<span class="badge" style="background:${left ? 'var(--ok-lt)' : 'var(--err-lt)'};color:${left ? 'var(--ok)' : 'var(--err)'}">เหลือตรวจได้อีก ${left}/${lim} ครั้ง</span>`; };
+function chemQuotaUI(form, g, row) {
+  const head = $('.fld[data-k="_chemHead"]', form); if (!head) return;
+  const mine = hasChem(row), left = chemLimit() - chemUsed();
+  head.insertAdjacentHTML('beforeend', `<div class="small" style="margin-top:4px">${chemQuotaText()} <span class="muted">· จานตรวจ VetScan VS2 มีจำกัด นับทั้งค่าย (สุนัข/แมว + โค)${mine ? ' · ตัวนี้ลงผลไปแล้ว แก้ไขได้' : ''}</span></div>`);
+  if (mine || left > 0) return;
+  head.insertAdjacentHTML('beforeend', '<div class="alert warn small" style="margin-top:6px">ตรวจ Blood chemistry ครบจำนวนของค่ายแล้ว — ลงผลเพิ่มไม่ได้ (ติดต่อ Lab-path)</div>');
+  SECTIONS[g].chem.filter(f => f.k !== 'chem_setting').forEach(f => { const b = $(`.fld[data-k="${f.k}"]`, form); if (!b) return;
+    $$('input,textarea,select', b).forEach(i => { if (i.type === 'checkbox') i.checked = false; else if (i.type !== 'file') i.value = ''; i.disabled = true; }); b.style.opacity = '.55'; });
+}
 function bindSectionForm(root, c, sec, onSaved, setDirty) {
   const g = c.animalGroup === 'LA' ? 'LA' : 'SA';
   const fs = secFields(g, sec);
@@ -1930,6 +1946,7 @@ function bindSectionForm(root, c, sec, onSaved, setDirty) {
     });
     form.insertAdjacentHTML('afterbegin', '<div class="alert info small">กู้คืนค่าที่พิมพ์ค้างไว้ (ยังไม่ได้บันทึก)</div>');
   }
+  if (sec === 'blood') chemQuotaUI(form, g, resultRow(c));
   // ค่าอ้างอิง + ↑↓ + ผลรวม differential แบบสด
   let lastTarget = null;
   const live = () => {
@@ -2026,6 +2043,7 @@ function VIEWS_lab(el, tab, qs) {
           <div class="chips">${[['all', 'ทั้งหมด'], ['todo', 'ยังไม่ลงผล'], ['pos', 'พบ/Positive']].map(([k, l]) => `<a class="chip" href="${q({ show: k })}"><input type="checkbox" ${k === showF ? 'checked' : ''} tabindex="-1"><span>${l}</span></a>`).join('')}</div>
         </div>
       </div>
+      ${tab === 'blood' ? `<div class="small" style="margin:0 0 8px">🧪 Blood chemistry ทั้งค่าย: ใช้ไป ${chemUsed()} ครั้ง · ${chemQuotaText()}</div>` : ''}
       <nav class="tabs" aria-label="ชนิดการตรวจ">${TESTS.map(x => `<a href="${'#/lab/' + x.k + '/' + new URLSearchParams({ day, unit: unitF, show: showF })}" class="${x.k === tab ? 'act' : ''}">${esc(x.short)} <span class="cnt ${counts[x.k].n && counts[x.k].done === counts[x.k].n ? 'all' : ''}">${counts[x.k].done}/${counts[x.k].n}</span></a>`).join('')}</nav>
       ${tab === 'bp' ? '<div class="alert info small">ข้อมูลสำรวจความชุก blood parasite ในโค (กรอกเป็นชุดตามฟาร์ม) อยู่ที่หน้า <a href="#/cattle">🐄 Blood parasite โค</a></div>' : ''}
       <div class="card" style="padding:0">
