@@ -1754,6 +1754,18 @@ const SECTIONS = {
   }
 };
 // สุนัข/แมว: ลงผล CBC + Blood chemistry ในแท็บ Blood เดียวกัน (ข้อมูลยังเก็บช่องเดิม chem_*)
+// รูปประกอบผลแลปทุกแท็บที่ดูด้วยกล้อง/ตาเปล่า (ถ่ายหรือแนบจากเครื่องได้หลายรูป · เก็บใน Google Drive)
+const PHOTO_FIELDS = {
+  bp: ['bp_photos', 'รูปพยาธิในเม็ดเลือด / blood smear'], feces: ['fec_photos', 'รูปไข่พยาธิ / oocyst / ตัวพยาธิ'],
+  cyto: ['cyto_photos', 'รูปเซลล์ / slide cytology'], urine: ['ur_photos', 'รูปตะกอนปัสสาวะ / crystal / cast'],
+  derm: ['derm_photos', 'รูปเหา ไร หมัด เชื้อรา / ตัวอย่างผิวหนัง'], ocular: ['oc_photos', 'รูปตา / ผล fluorescein'],
+  vag: ['vag_photos', 'รูปเซลล์ช่องคลอด']
+};
+['SA', 'LA'].forEach(g => Object.entries(PHOTO_FIELDS).forEach(([sec, [k, label]]) => {
+  const a = SECTIONS[g][sec]; if (!a || a.some(f => f.k === k)) return;
+  const at = a.length && a[a.length - 1].type === 'area' ? a.length - 1 : a.length; // ไว้ก่อนช่องหมายเหตุ/แปลผล
+  a.splice(at, 0, { k, label: label + ' (ถ่ายหรือแนบได้หลายรูป)', type:'photos', w:'full' });
+}));
 // โค: RDW / MPV / ALP มีช่วงอ้างอิง · TP จากเครื่อง chem ใช้ช่วงของ chemistry (ctp) แยกจาก TP refractometer
 SECTIONS.LA.blood.forEach(f => { if (f.k === 'rdw' || f.k === 'mpv') f.ref = f.k; });
 SECTIONS.LA.chem.forEach(f => { if (f.k === 'chem_tp') f.ref = 'ctp'; if (f.k === 'chem_alp') f.ref = 'alp'; });
