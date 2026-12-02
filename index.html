@@ -3001,9 +3001,13 @@ async function editLog(sheet, kind, items, id, after) {
  * 19) จองห้องแลป — ตารางวัน × ช่วงเวลา (ช่วงบ่าย 13.30–17.00 น.)
  *     จองได้ไม่เกินโควตาต่อช่อง · กลุ่มเดียวกันจองช่องเดิมซ้ำไม่ได้ · ยกเลิกได้เฉพาะคนจองหรือ Lab-path
  * ===================================================================== */
+/** วันที่เปิดจองห้องแลป (Settings › bookingDays เช่น 1,2,3,4 · ว่าง = ทุกวัน) */
+const bookDays = () => { const v = String(S.cfg.bookingDays || '').split(',').map(x => Number(x.trim())).filter(Boolean); return v.length ? campDays().filter(d => v.includes(d)) : campDays(); };
 function VIEWS_booking(el, dayArg) {
   const draw = () => {
-    const day = Number(dayArg) || S.viewDay || todayDay() || 1;
+    let day = Number(dayArg) || S.viewDay || todayDay() || 1;
+    if (!bookDays().includes(day)) day = bookDays().find(d => d >= day) || bookDays()[0] || 1;
+    const closed = campDays().filter(d => !bookDays().includes(d));
     const slots = String(S.cfg.bookingSlots || '13:30-14:40').split(',').map(x => x.trim()).filter(Boolean);
     const rooms = String(S.cfg.bookingRooms || 'ห้องแลป').split(',').map(x => x.trim()).filter(Boolean);
     const quota = Number(S.cfg.bookingQuota) || 2;
@@ -3011,11 +3015,11 @@ function VIEWS_booking(el, dayArg) {
     const at = (d, sl, rm) => all.filter(b => Number(b.campDay) === d && b.slot === sl && b.room === rm);
     el.innerHTML = `
       <h1>จองห้องแลป <span class="small muted">ช่วงบ่ายหลังกลับจากหน่วย · ช่องละไม่เกิน ${quota} กลุ่ม/ห้อง</span></h1>
-      <div class="card"><h2>ภาพรวมทุกวัน (จองแล้ว / โควตา)</h2><div class="tblwrap"><table class="tbl bkall"><thead><tr><th>ช่วงเวลา</th>${campDays().map(d => `<th class="n"><a href="#/booking/${d}">Day ${d}</a><div class="small muted">${esc((S.campDates[d] || '').slice(5))}</div></th>`).join('')}</tr></thead><tbody>
-        ${slots.map(sl => `<tr><td class="mono">${esc(sl)}</td>${campDays().map(d => { const n = rooms.reduce((a, rm) => a + at(d, sl, rm).length, 0), q = quota * rooms.length;
+      <div class="card"><h2>ภาพรวมทุกวัน (จองแล้ว / โควตา)</h2><div class="tblwrap"><table class="tbl bkall"><thead><tr><th>ช่วงเวลา</th>${bookDays().map(d => `<th class="n"><a href="#/booking/${d}">Day ${d}</a><div class="small muted">${esc((S.campDates[d] || '').slice(5))}</div></th>`).join('')}</tr></thead><tbody>
+        ${slots.map(sl => `<tr><td class="mono">${esc(sl)}</td>${bookDays().map(d => { const n = rooms.reduce((a, rm) => a + at(d, sl, rm).length, 0), q = quota * rooms.length;
           return `<td class="n mono ${d === day ? 'cur' : ''}"><a href="#/booking/${d}" class="${n >= q ? 'full' : n ? 'some' : ''}">${n}/${q}</a></td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div></div>
-      <div class="row" style="margin-bottom:8px"><div class="chips">${campDays().map(d => `<a class="chip" href="#/booking/${d}"><input type="checkbox" ${d === day ? 'checked' : ''} tabindex="-1"><span>Day ${d}</span></a>`).join('')}</div></div>
+      ${closed.length ? `<div class="alert info small">ปิดการจองห้องแลป: ${closed.map(d => 'Day ' + d).join(', ')}</div>` : ''}<div class="row" style="margin-bottom:8px"><div class="chips">${bookDays().map(d => `<a class="chip" href="#/booking/${d}"><input type="checkbox" ${d === day ? 'checked' : ''} tabindex="-1"><span>Day ${d}</span></a>`).join('')}</div></div>
       ${rooms.map(rm => `<div class="card"><h2>${esc(rm)} — Day ${day} ${esc(S.campDates[day] || '')}</h2><div class="bkgrid">
         ${slots.map(sl => { const L = at(day, sl, rm), full = L.length >= quota;
           return `<div class="bkslot ${full ? 'full' : ''}"><div class="row" style="justify-content:space-between"><b class="mono">${esc(sl)}</b>
