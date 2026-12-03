@@ -865,6 +865,7 @@ function fieldHTML(f, val, ro) {
         ${ro ? '' : `${f.ocr ? '<div class="small muted" style="margin-top:4px">ถ่ายหรือแนบรูปใบผล แล้วเว็บอ่านค่าให้อัตโนมัติ</div>' : ''}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">` +
           `<label class="btn"><input type="file" accept="image/*" capture="environment" multiple data-photo-for="${f.k}" style="display:none">📷 ถ่ายรูป</label>` +
           `<label class="btn"><input type="file" accept="image/*" multiple data-photo-for="${f.k}" style="display:none">🖼 แนบรูปจากเครื่อง</label></div> <span class="small muted" data-photo-msg="${f.k}"></span>`}`);
+    case 'permethod': return wrap(`<div class="lab">${esc(f.label)}</div><input type="hidden" name="${f.k}" value="${esc(val)}"><div class="pmbox" data-pm="${f.k}"></div>`);
     case 'head': return `<div class="fld full" data-k="${f.k}"><h3 style="margin:10px 0 0;padding-top:12px;border-top:1px solid var(--line)">${esc(f.label)}</h3></div>`;
     case 'area':
       return wrap(`${lab}<textarea id="${id}" name="${f.k}" ${dis}>${esc(val)}</textarea>`);
@@ -1754,6 +1755,11 @@ const SECTIONS = {
   }
 };
 // สุนัข/แมว: ลงผล CBC + Blood chemistry ในแท็บ Blood เดียวกัน (ข้อมูลยังเก็บช่องเดิม chem_*)
+// ผลแยกตามวิธี: Fecal / Blood parasite (กดเลือกผล → ช่องผลที่พบรวมเลือกให้อัตโนมัติ) · Derm (พิมพ์ผลแต่ละวิธี)
+const PER_METHOD = [['feces', 'fec_bymethod', 'fec_method', 'fec_result'], ['bp', 'bp_bymethod', 'bp_method', 'bp_result'], ['derm', 'derm_bymethod', 'derm_method', '']];
+['SA', 'LA'].forEach(g => PER_METHOD.forEach(([sec, k, src, target]) => { const a = SECTIONS[g][sec]; if (!a || a.some(f => f.k === k)) return;
+  const i = a.findIndex(f => f.k === src), r = target && a.find(f => f.k === target); if (i < 0) return;
+  a.splice(i + 1, 0, { k, label: 'ผลแยกตามวิธี (ตรวจหลายวิธี ใส่ผลของแต่ละวิธีได้)', type:'permethod', src, target, list: r ? r.list : '', w:'full' }); }));
 // รูปประกอบผลแลปทุกแท็บที่ดูด้วยกล้อง/ตาเปล่า (ถ่ายหรือแนบจากเครื่องได้หลายรูป · เก็บใน Google Drive)
 const PHOTO_FIELDS = {
   bp: ['bp_photos', 'รูปพยาธิในเม็ดเลือด / blood smear'], feces: ['fec_photos', 'รูปไข่พยาธิ / oocyst / ตัวพยาธิ'],
@@ -1927,6 +1933,56 @@ function vetscanLive(form, target) {
   note.innerHTML = (auto ? '<div class="muted">ช่อง % ของ differential คำนวณให้อัตโนมัติจากค่า ×10³/µL — ไม่ต้องกรอก · ↑ ↓ สีเหลืองคือนอกช่วงอ้างอิงโดยประมาณ — ดูเครื่องหมาย + / − บนใบผลประกอบ</div>' : '')
     + w.map(x => `<div class="alert warn small" style="margin-top:6px">⚠️ ${esc(x)}</div>`).join('');
 }
+/* ---------- ผลแยกตามวิธี (Fecal / Blood parasite / Derm) — เก็บเป็นข้อความบรรทัดละวิธี "วิธี: ผล1, ผล2" ----------
+ * f.src = ช่อง Method · f.list = รายการผลให้กดเลือก (ถ้าไม่มี = พิมพ์ผลเอง) · f.target = ช่องผลรวมที่เลือกให้อัตโนมัติ */
+const pmParse = (v, text) => { const o = {}; String(v || '').split('\n').forEach(l => { const i = l.indexOf(': '); if (i > 0) { const r = l.slice(i + 2).trim(); o[l.slice(0, i).trim()] = text ? r : r.split(', ').map(x => x.trim()).filter(Boolean); } }); return o; };
+const pmFormat = (o, text) => Object.entries(o).filter(([, v]) => text ? String(v).trim() : v.length).map(([m, v]) => m + ': ' + (text ? String(v).trim().replace(/\n/g, ' ') : v.join(', '))).join('\n');
+function pmBind(form, fs) {
+  fs.filter(f => f.type === 'permethod').forEach(f => {
+    const box = $(`[data-pm="${f.k}"]`, form), hid = $(`[name="${f.k}"]`, form); if (!box || !hid) return;
+    const ro = !!form.querySelector('fieldset[disabled]'), text = !f.list;
+    const opts = text ? [] : [...new Set(['ไม่พบ', ...optsOf(f)])];
+    const methods = () => $$(`[data-chips="${f.src}"] input:checked`, form).map(i => i.value);
+    const sync = fromUser => {
+      const o = {};
+      $$('.pmrow', box).forEach(r => { o[r.dataset.m] = text ? ($('input[type=text]', r) || {}).value || '' : $$('input:checked', r).map(i => i.value); });
+      hid.value = pmFormat(o, text);
+      const tb = f.target && $(`[data-chips="${f.target}"]`, form);
+      const note = $('.pmnote', box);
+      if (!tb) return fromUser && form.dispatchEvent(new Event('input', { bubbles: true }));
+      const any = Object.values(o).some(v => v.length);
+      if (any) { // ผลที่พบรวม = ทุกอย่างที่เจอจากทุกวิธี · ไม่เจอเลยทุกวิธี = ไม่พบ
+        const found = [...new Set(Object.values(o).flat().filter(x => x !== 'ไม่พบ'))], want = found.length ? found : ['ไม่พบ'];
+        want.forEach(w => { if (!$$('input', tb).some(i => i.value === w)) tb.insertAdjacentHTML('beforeend', `<label class="chip"><input type="checkbox" value="${esc(w)}"><span>${esc(w)}</span></label>`); });
+        $$('input', tb).forEach(i => { i.checked = want.includes(i.value); i.disabled = true; });
+      } else $$('input', tb).forEach(i => { i.disabled = ro; });
+      if (note) note.textContent = any ? '✓ ช่อง "ผลที่พบ" (รวมทุกวิธี) ด้านล่างเลือกให้อัตโนมัติ — ไม่ต้องกดซ้ำ' : '';
+      if (fromUser) form.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const draw = () => {
+      const cur = pmParse(hid.value, text), ms = methods();
+      box.innerHTML = (ms.length ? ms.map(m => `<div class="pmrow" data-m="${esc(m)}" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px;background:var(--surface-2)">
+          <div class="small" style="margin-bottom:4px"><b>${esc(m)}</b> — ผลจากวิธีนี้</div>
+          ${text ? `<input type="text" value="${esc(cur[m] || '')}" placeholder="เช่น Yeast 2+, Cocci 1+ / ไม่พบ" autocomplete="off" ${ro ? 'disabled' : ''}>`
+            : `<div class="chips">${opts.map(o => `<label class="chip"><input type="checkbox" value="${esc(o)}" ${(cur[m] || []).includes(o) ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`}</div>`).join('')
+        : '<div class="small muted">เลือกวิธีตรวจด้านบนก่อน แล้วจะมีช่องให้ใส่ผลของแต่ละวิธี</div>') + '<div class="small pmnote" style="margin-top:6px;color:var(--ok)"></div>';
+      sync(false);
+    };
+    const onEdit = e => {
+      e.stopPropagation();
+      const inp = e.target, row = inp.closest('.pmrow'); if (!row) return;
+      if (inp.type === 'checkbox' && inp.checked) { // "ไม่พบ" กับชื่อเชื้อเลือกพร้อมกันไม่ได้ในวิธีเดียวกัน
+        if (inp.value === 'ไม่พบ') $$('input', row).forEach(i => { if (i !== inp) i.checked = false; });
+        else { const n = $$('input', row).find(i => i.value === 'ไม่พบ'); if (n) n.checked = false; }
+      }
+      sync(true);
+    };
+    box.addEventListener('change', onEdit, true);
+    box.addEventListener('input', e => { if (e.target.type === 'text') onEdit(e); }, true);
+    const src = $(`[data-chips="${f.src}"]`, form); if (src) src.addEventListener('change', () => setTimeout(() => { draw(); sync(true); }, 0));
+    draw();
+  });
+}
 /** Blood chemistry จำกัดทั้งค่าย (ค่าเริ่มต้น 12 ครั้ง · Settings › chemLimit) */
 const CHEM_KEYS = ['chem_alp', 'chem_alt', 'chem_ast', 'chem_ggt', 'chem_bun', 'chem_crea', 'chem_glu', 'chem_tp', 'chem_alb', 'chem_glob', 'chem_ck', 'chem_ca', 'chem_phos', 'chem_mg'];
 const hasChem = r => !!r && CHEM_KEYS.some(k => filled(r[k]));
@@ -1959,6 +2015,7 @@ function bindSectionForm(root, c, sec, onSaved, setDirty) {
     form.insertAdjacentHTML('afterbegin', '<div class="alert info small">กู้คืนค่าที่พิมพ์ค้างไว้ (ยังไม่ได้บันทึก)</div>');
   }
   if (sec === 'blood') chemQuotaUI(form, g, resultRow(c));
+  if (fs.some(f => f.type === 'permethod')) pmBind(form, fs);
   // ค่าอ้างอิง + ↑↓ + ผลรวม differential แบบสด
   let lastTarget = null;
   const live = () => {
