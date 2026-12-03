@@ -953,7 +953,13 @@ const photoIds = v => splitMulti(v).filter(x => /^[\w-]{10,}$/.test(x));
 function photoThumbs(val, ro) {
   const ids = photoIds(val);
   if (!ids.length) return ro ? '<span class="small muted">ไม่มีรูป</span>' : '';
-  return ids.map(id => `<div class="ph"><a href="https://drive.google.com/file/d/${esc(id)}/view" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=${esc(id)}&sz=w400" alt="รูปผล" loading="lazy"></a>${ro ? '' : `<button type="button" class="phdel" data-photo-del="${esc(id)}" aria-label="เอารูปนี้ออก">✕</button>`}</div>`).join('');
+  return ids.map(id => `<div class="ph"><a href="https://drive.google.com/file/d/${esc(id)}/view" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=${esc(id)}&sz=w400" alt="รูปผล" loading="lazy" data-ph="${esc(id)}" onerror="phRetry(this)"></a>${ro ? '' : `<button type="button" class="phdel" data-photo-del="${esc(id)}" aria-label="เอารูปนี้ออก">✕</button>`}</div>`).join('');
+}
+/** รูปย่อโหลดไม่ขึ้น (Drive ยังสร้างไม่เสร็จ เช่นไฟล์ HEIC) → ลองใหม่ 5 ครั้ง แล้วแสดงข้อความให้กดเปิดรูปแทน */
+function phRetry(img) {
+  const n = Number(img.dataset.n || 0), id = img.dataset.ph; if (!id) return;
+  if (n < 5) { img.dataset.n = n + 1; setTimeout(() => { if (img.isConnected) img.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w400&r=${n + 1}`; }, 3000 * (n + 1)); return; }
+  img.replaceWith(Object.assign(document.createElement('span'), { className: 'small', style: 'display:inline-block;padding:24px 10px', textContent: '🖼 รูป (กดเพื่อเปิด)' }));
 }
 /** ย่อรูปก่อนอัปโหลด (ด้านยาวสุด 1600 px · JPEG) → base64 */
 function shrinkImage(file, max = 1600, q = 0.8) {
@@ -2171,6 +2177,13 @@ function sameAnimal(c) {
     (filled(c.animalName) && filled(c.ownerName) && n(o.animalName) === n(c.animalName) && n(o.ownerName) === n(c.ownerName))))
     .sort((a, b) => (Number(a.campDay) || 0) - (Number(b.campDay) || 0));
 }
+/** เอาการตรวจ k ออกจาก "ส่งตรวจ" ได้ไหม (ต้องไม่ถูกเติมกลับอัตโนมัติ) → คืนค่า tests ใหม่ หรือ null */
+function testsWithout(c, k) {
+  const cur = splitMulti(c.tests), next = cur.filter(x => { const t = testByLabel(x); return !t || t.k !== k; });
+  if (next.length === cur.length) return null;
+  const v = next.join('; ');
+  return requestedTests(Object.assign({}, c, { tests: v })).includes(k) ? null : v;
+}
 function testsTableHTML(c, compact) {
   const g = c.animalGroup === 'LA' ? 'LA' : 'SA', row = resultRow(c), req = requestedTests(c);
   const list = testsFor(g).filter(t => req.includes(t.k) || hasData(g, t.k, row));
@@ -2178,7 +2191,7 @@ function testsTableHTML(c, compact) {
   return `<table class="tbl"><thead><tr><th>การตรวจ</th><th>ผล</th>${compact ? '' : '<th>แก้ผลล่าสุด</th><th></th>'}</tr></thead><tbody>
     ${list.map(t => { const d = hasData(g, t.k, row); return `<tr><td><b>${esc(t.short)}</b>${row && row[t.set] ? ` <span class="fl ${esc(row[t.set])}">${esc(row[t.set])}</span>` : ''}</td>
       <td>${d ? summaryHTML(g, t.k, row, c) : '<span class="badge st-pending">ยังไม่ลงผล</span>'}</td>
-      ${compact ? '' : `<td class="small">${d ? esc(row.updatedBy || '') : ''}</td><td class="n"><a class="btn ${d ? '' : 'pri'}" href="#/case/${encodeURIComponent(c.id)}/${t.k}">${d ? 'ดู/แก้' : 'ลงผล'}</a></td>`}</tr>`; }).join('')}
+      ${compact ? '' : `<td class="small">${d ? esc(row.updatedBy || '') : ''}</td><td class="n" style="white-space:nowrap"><a class="btn ${d ? '' : 'pri'}" href="#/case/${encodeURIComponent(c.id)}/${t.k}">${d ? 'ดู/แก้' : 'ลงผล'}</a>${!d && canEditCase(c) && testsWithout(c, t.k) !== null ? ` <button type="button" class="btn" data-rmtest="${t.k}" title="ลบการตรวจนี้ (กดผิด)" aria-label="ลบการตรวจ ${esc(t.short)}">✕ ลบ</button>` : ''}</td>`}</tr>`; }).join('')}
   </tbody></table>`;
 }
 
@@ -2229,6 +2242,14 @@ function VIEWS_case(el, id, tab) {
     return b.join('');
   };
   const bindActions = c => {
+    $$('[data-rmtest]', el).forEach(btn => btn.onclick = async () => {
+      const cur = getRec('Cases', c.id) || c, k = btn.dataset.rmtest, t = TESTS.find(x => x.k === k), v = testsWithout(cur, k);
+      if (v === null) return toast('ลบการตรวจนี้ไม่ได้ (มีผลแล้ว หรือระบบเติมให้อัตโนมัติจากชนิดตัวอย่าง)', 'warn', 5000);
+      if (!await confirmBox('ลบการตรวจนี้?', `เอา <b>${esc(t ? t.short : k)}</b> ออกจากตัวอย่าง ${esc(cur.sampleNo || '')} (ยังไม่มีผล จึงไม่มีข้อมูลหาย) — เพิ่มกลับได้ที่แท็บ "ข้อมูลสัตว์" › ส่งตรวจอะไรบ้าง`, 'ลบการตรวจ', 'danger')) return;
+      const r = await saveRecord('Cases', c.id, { tests: v });
+      saveToast(r, 'ลบการตรวจ ' + (t ? t.short : k) + ' แล้ว');
+      draw();
+    });
     $$('[data-act]', el).forEach(btn => btn.onclick = async () => {
       const a = btn.dataset.act;
       if (a === 'print') return printCase(getRec('Cases', c.id) || c);
