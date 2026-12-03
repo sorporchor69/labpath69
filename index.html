@@ -2468,7 +2468,9 @@ function cattleFromCases() {
     return o;
   }).filter(Boolean);
 }
-const cattleAll = () => rows('BloodParasite_Cattle').concat(cattleFromCases());
+/** PBL โค นับเฉพาะโคนม (โคเนื้อไม่รวมในหน้า PBL โค และรายงาน PBL โค) */
+const PBL_SP = 'โคนม';
+const cattleAll = () => rows('BloodParasite_Cattle').concat(cattleFromCases()).filter(r => r.species === PBL_SP);
 /** 95% CI แบบ Wilson */
 function wilson(x, n, z = 1.96) {
   if (!n) return [0, 0];
@@ -2489,7 +2491,7 @@ function VIEWS_cattle(el, tab) {
   tab = ['entry', 'prev', 'pcv', 'plasma', 'ind', 'list'].includes(tab) ? tab : 'prev';
   const tabsHTML = `<nav class="tabs">${[['prev', '🩸 Blood parasite'], ['pcv', '📈 PCV / crit'], ['plasma', '🧪 สี plasma'], ['ind', '🐄 ดูรายตัว'], ['entry', '✍️ กรอกเป็นชุด'], ['list', '📋 รายการทั้งหมด']]
     .map(([k, t]) => `<a href="#/cattle/${k}" class="${k === tab ? 'act' : ''}">${t}</a>`).join('')}</nav>`;
-  const head = `<h1>PBL โค <span class="small muted">Blood parasite · PCV/crit · สี plasma — โคที่เก็บเลือดทุกตัวตรวจครบ 3 อย่าง</span></h1>`;
+  const head = `<h1>PBL โค <span class="small muted">เฉพาะโคนม · Blood parasite · PCV/crit · สี plasma — โคที่เก็บเลือดทุกตัวตรวจครบ 3 อย่าง</span></h1>`;
   if (tab === 'entry') return cattleEntry(el, head + tabsHTML);
   if (tab === 'list') return cattleList(el, head + tabsHTML);
   if (tab === 'ind') return cattleInd(el, head + tabsHTML);
@@ -2502,6 +2504,7 @@ function cattleEntry(el, top) {
     campDay: todayDay() || 1, unit: prefUnit(), species: u.species || (S.lists.species_LA || [])[0] || '', method: 'Blood smear',
     farmName: '', ownerName: '', moo: '', rows: Array.from({ length: 5 }, () => ({}))
   };
+  st.species = PBL_SP;
   const draw = () => {
     el.innerHTML = top + `
       <form id="bpForm" novalidate>
@@ -2512,7 +2515,7 @@ function cattleEntry(el, top) {
           ${fieldHTML({ k:'farmName', label:'สถานที่ / ฟาร์ม', type:'text', req:true, dl:'farms', w:'l' }, st.farmName)}
           ${fieldHTML({ k:'ownerName', label:'เจ้าของ', type:'text' }, st.ownerName)}
           ${fieldHTML({ k:'moo', label:'หมู่ที่', type:'text', im:'numeric' }, st.moo)}
-          ${fieldHTML({ k:'species', label:'ชนิดสัตว์', type:'chips', list:'species_LA', req:true, w:'full' }, st.species)}
+          ${fieldHTML({ k:'species', label:'ชนิดสัตว์ (PBL โค เฉพาะโคนม)', type:'chips', opts:[PBL_SP], req:true, w:'full' }, st.species)}
           ${fieldHTML({ k:'method', label:'วิธีการตรวจ', type:'chips', list:'cattle_method', req:true, w:'full' }, st.method)}
         </div>
         <datalist id="dl_farms">${[...new Set(rows('BloodParasite_Cattle').map(r => r.farmName).concat(rows('Cases').map(c => c.farmName)).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist>
