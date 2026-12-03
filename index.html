@@ -2411,7 +2411,7 @@ const PATHO = [
   ['bp_babesia_bovis','Babesia bovis','B. bovis'], ['bp_babesia_bigemina','Babesia bigemina','B. bigemina'],
   ['bp_theileria_orientalis','Theileria orientalis','T. orientalis'], ['bp_theileria_luwenshuni','Theileria luwenshuni','T. luwenshuni'],
   ['bp_plasmodium_bubalis','Plasmodium bubalis','P. bubalis'], ['bp_plasmodium_caprae','Plasmodium caprae','P. caprae'],
-  ['bp_trypanosoma_evansi','Trypanosoma evansi','T. evansi'], ['bp_anaplasma_marginale','Anaplasma marginale','A. marginale'],
+  ['bp_trypanosoma_evansi','Trypanosoma evansi','T. evansi'], ['bp_anaplasma_marginale','Anaplasma spp.','Anaplasma spp.'],
   ['bp_hemo_mycoplasma','Hemotropic Mycoplasma','Hemo. Myco'], ['bp_setaria','Setaria (non-virulent)','Setaria']
 ].map(([k, name, sh]) => ({ k, name, sh }));
 const isPos = v => String(v).toLowerCase() === 'positive';
@@ -2446,7 +2446,7 @@ function pieSVG(items, size) {
   }).join('');
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(items.map(i => i.label + ' ' + i.v).join(', '))}">${segs}</svg>`;
 }
-const pathoKey = p => p.name.replace(/\s*\(.*$/, '').toLowerCase();
+const pathoKey = p => p.name.replace(/\s*\(.*$/, '').replace(/\s+spp\.?$/i, '').toLowerCase(); // "Anaplasma spp." → "anaplasma" (จับผลเดิม "Anaplasma marginale" ได้ด้วย)
 /** เคสโครายตัวที่ลงผล Blood parasite ในแท็บผลแลปแล้ว → แปลงเป็นแถวแบบเดียวกับชีต BloodParasite_Cattle (ไม่นับซ้ำกับแถวที่ผูก caseId ไว้) */
 function cattleFromCases() {
   const linked = new Set(rows('BloodParasite_Cattle').map(r => r.caseId).filter(Boolean)), best = {};
