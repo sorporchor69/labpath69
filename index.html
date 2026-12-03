@@ -3205,6 +3205,35 @@ function organismPrev(list, sec, field) {
 }
 const ciCells = (x, n) => { const ci = wilson(x, n); return `<td class="n mono">${x}</td><td class="n mono">${n}</td><td class="n mono"><b>${n ? pct(x / n) : '-'}</b></td><td class="n mono">${n ? pct(ci[0]) + '–' + pct(ci[1]) : '-'}</td>`; };
 const ciBar = (x, n) => { if (!n) return ''; const ci = wilson(x, n); return `<div class="cibar"><i style="width:${(x / n * 100).toFixed(1)}%"></i><s style="left:${(ci[0] * 100).toFixed(1)}%;width:${((ci[1] - ci[0]) * 100).toFixed(1)}%"></s></div>`; };
+/** รายงานผลแยกตามวิธีตรวจ (จากช่อง *_bymethod) — % พบต่อวิธี + เชื้อแต่ละชนิดเจอด้วยวิธีไหน */
+function methodReportHTML(list, k, title) {
+  const recs = list.map(c => pmParse((resultRow(c) || {})[k])).filter(o => Object.values(o).some(v => v.length));
+  const head = `<h2>ผลแยกตามวิธีตรวจ — ${esc(title)}</h2>`;
+  if (!recs.length) return `<div class="card">${head}<div class="empty small">ยังไม่มีเคสที่กรอก "ผลแยกตามวิธี"</div></div>`;
+  const methods = [...new Set(recs.flatMap(o => Object.keys(o).filter(m => o[m].length)))];
+  const orgs = [...new Set(recs.flatMap(o => Object.values(o).flat()).filter(x => x !== 'ไม่พบ'))].sort();
+  const pos = v => (v || []).some(x => x !== 'ไม่พบ');
+  const tested = m => recs.filter(o => o[m] && o[m].length);
+  const anyPos = recs.filter(o => Object.values(o).some(pos)).length;
+  const multi = recs.filter(o => Object.keys(o).filter(m => o[m].length).length >= 2);
+  return `<div class="card">${head}
+    <p class="small muted" style="margin-top:0">นับเฉพาะเคสที่กรอกผลแยกตามวิธี ${recs.length} ตัว · ตัวหารของแต่ละวิธี = จำนวนตัวที่ตรวจด้วยวิธีนั้น · 95% CI แบบ Wilson</p>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>วิธีตรวจ</th><th class="n">พบ ≥1 ชนิด</th><th class="n">ตรวจ (n)</th><th class="n">%</th><th class="n">95% CI</th><th style="width:26%">กราฟ</th></tr></thead><tbody>
+      ${methods.map(m => { const L = tested(m), x = L.filter(o => pos(o[m])).length; return `<tr><td><b>${esc(m)}</b></td>${ciCells(x, L.length)}<td>${ciBar(x, L.length)}</td></tr>`; }).join('')}
+      <tr><td><b>รวมทุกวิธี (พบจากวิธีใดวิธีหนึ่ง)</b></td>${ciCells(anyPos, recs.length)}<td>${ciBar(anyPos, recs.length)}</td></tr>
+    </tbody></table></div>
+    ${orgs.length ? `<h3 style="margin:14px 0 6px">เชื้อแต่ละชนิด × วิธีที่ตรวจพบ (จำนวนตัว · % ของที่ตรวจด้วยวิธีนั้น)</h3>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>เชื้อ / พยาธิ</th>${methods.map(m => `<th class="n">${esc(m)}<div class="small muted">n=${tested(m).length}</div></th>`).join('')}<th class="n">รวม (ตัว)</th></tr></thead><tbody>
+      ${orgs.map(g => `<tr><td>${esc(g)}</td>${methods.map(m => { const L = tested(m), x = L.filter(o => o[m].includes(g)).length; return `<td class="n mono">${x ? `${x} <span class="muted">(${pct(x / L.length)}%)</span>` : '0'}</td>`; }).join('')}<td class="n mono"><b>${recs.filter(o => Object.values(o).flat().includes(g)).length}</b></td></tr>`).join('')}
+    </tbody></table></div>` : ''}
+    ${multi.length ? `<h3 style="margin:14px 0 6px">ตัวที่ตรวจมากกว่า 1 วิธี (${multi.length} ตัว) — วิธีไหนเจอ</h3>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>วิธีตรวจ</th><th class="n">เจอในตัวที่ positive</th><th class="n">เจอวิธีเดียว (วิธีอื่นไม่เจอ)</th></tr></thead><tbody>
+      ${methods.map(m => { const P = multi.filter(o => o[m] && o[m].length && Object.values(o).some(pos)); const hit = P.filter(o => pos(o[m])).length;
+        const only = multi.filter(o => pos(o[m]) && Object.keys(o).filter(x => x !== m).every(x => !pos(o[x]))).length;
+        return `<tr><td>${esc(m)}</td><td class="n mono">${P.length ? `${hit}/${P.length} <span class="muted">(${pct(hit / P.length)}%)</span>` : '-'}</td><td class="n mono">${only}</td></tr>`; }).join('')}
+    </tbody></table></div><p class="small muted">"เจอในตัวที่ positive" = ในตัวที่ตรวจด้วยวิธีนี้และพบเชื้อจากวิธีใดก็ตาม วิธีนี้ตรวจเจอกี่ตัว (ใช้เทียบความไวของแต่ละวิธี)</p>` : ''}
+  </div>`;
+}
 function prevTableHTML(p, title) {
   if (!p.n) return `<div class="card"><h2>${esc(title)}</h2><div class="empty small">ยังไม่มีผลการตรวจตามตัวกรอง</div></div>`;
   return `<div class="card"><h2>${esc(title)} — ตรวจ ${p.n} ตัว · พบอย่างน้อย 1 ชนิด ${p.any} ตัว (${pct(p.any / p.n)}%)</h2>
@@ -3453,11 +3482,13 @@ function VIEWS_reports(el, tab) {
     } else if (tab === 'fecal') {
       body = (f.sp ? '' : `<div class="alert info small">แยกตามชนิดสัตว์: เลือก "ชนิดสัตว์" ด้านบน (สุนัข / แมว / โค)</div>`) +
         prevTableHTML(organismPrev(list, 'feces', 'fec_result'), 'ความชุกพยาธิทางเดินอาหาร (Fecal exam)') +
-        (f.sp ? '' : sps.map(sp => prevTableHTML(organismPrev(list.filter(c => speciesGroup(c) === sp), 'feces', 'fec_result'), '— ' + sp)).join(''));
+        (f.sp ? '' : sps.map(sp => prevTableHTML(organismPrev(list.filter(c => speciesGroup(c) === sp), 'feces', 'fec_result'), '— ' + sp)).join('')) +
+        methodReportHTML(list, 'fec_bymethod', 'Fecal exam');
     } else if (tab === 'bp') {
       body = `<div class="alert info small">จากผลตรวจรายตัวในหน้าผลแลป (แท็บ Blood parasite) · ข้อมูลสำรวจโคแบบกรอกเป็นชุดดูที่ <a href="#/cattle">🐄 Blood parasite โค</a></div>` +
         prevTableHTML(organismPrev(list, 'bp', 'bp_result'), 'ความชุกพยาธิในเม็ดเลือด (เคสรายตัว)') +
-        (f.sp ? '' : sps.map(sp => prevTableHTML(organismPrev(list.filter(c => speciesGroup(c) === sp), 'bp', 'bp_result'), '— ' + sp)).join(''));
+        (f.sp ? '' : sps.map(sp => prevTableHTML(organismPrev(list.filter(c => speciesGroup(c) === sp), 'bp', 'bp_result'), '— ' + sp)).join('')) +
+        methodReportHTML(list, 'bp_bymethod', 'Blood parasite');
     } else if (tab === 'crit') {
       body = repCattleNote(f) + critReportHTML(repCattle(f));
     } else if (tab === 'plasma') {
